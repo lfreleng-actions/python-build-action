@@ -295,6 +295,209 @@ jobs:
           check 'space dir' "$WHITESPACE_OUTCOME"
           check 'glob[1]' "$GLOB_OUTCOME"
 
+  # A caller that has already read the project's metadata with
+  # build-metadata-action can supply it, and the action then runs no
+  # copy of its own. The fixture's version follows PBR_VERSION, so each
+  # wheel shows what the action did about the version: patched it,
+  # injected one for PBR, or left the project alone. The supplied
+  # values differ from the fixture's own on purpose, so that each
+  # result can only come from them.
+  test-supplied-metadata:
+    name: "Test supplied project metadata"
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      # Harden the runner used by this workflow
+      # yamllint disable-line rule:line-length
+      - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c  # v2.23.0
+        with:
+          egress-policy: 'audit'
+
+      - name: "Setup fixture whose version follows PBR_VERSION"
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p probe-project/probe_pkg
+          cat > probe-project/probe_pkg/__init__.py <<'PY'
+          """Sample package used by python-build-action tests."""
+          PY
+          cat > probe-project/setup.py <<'PY'
+          """Sample project whose version follows PBR_VERSION."""
+
+          import os
+
+          from setuptools import setup
+
+          setup(
+              name="declared-name",
+              version=os.environ.get("PBR_VERSION", "1.0.0"),
+              packages=["probe_pkg"],
+          )
+          PY
+          git -C probe-project init -q
+          git -C probe-project config user.email test@example.org
+          git -C probe-project config user.name Test
+          git -C probe-project add -A
+          git -C probe-project commit -q -m 'Initial commit'
+          # Every build below purges the artefact path first, so it
+          # leaves one wheel, whose name carries the version
+          cat > "$RUNNER_TEMP/expect-wheel.sh" <<'SH'
+          set -euo pipefail
+          dist=probe-project/dist
+          wheel="$dist/declared_name-$1-py3-none-any.whl"
+          count="$(find "$dist" -name '*.whl' | wc -l)"
+          if [ ! -f "$wheel" ] || [ "$count" -ne 1 ]; then
+            echo "Expected one wheel, at version $1, under $dist ❌"
+            ls -la "$dist" || true
+            exit 1
+          fi
+          echo "Wheel built at version $1 ✅"
+          SH
+          # Each of these holds a sentinel that purge_artefact_path
+          # would delete, so the sentinel surviving proves the action
+          # rejected its inputs up front, not in a later step
+          for dir in no-type bad-type no-python; do
+            mkdir -p "$dir/dist"
+            touch "$dir/dist/sentinel"
+          done
+
+      # Static. The artefact takes the supplied name, and matrix_json,
+      # which the action's own metadata call alone can fill, is empty.
+      - name: "Run action: ${{ github.repository }} [Supplied, static]"
+        id: supplied-static
+        uses: $/
+        with:
+          path_prefix: "probe-project"
+          purge_artefact_path: true
+          build_formats: wheel
+          python_version: "3.12"
+          project_name: "supplied-name"
+          project_version: "1.0.0"
+          python_versioning_type: "static"
+
+      - name: "Validate supplied static build"
+        shell: bash
+        env:
+          ARTEFACT_NAME: ${{ steps.supplied-static.outputs.artefact_name }}
+          MATRIX_JSON: ${{ steps.supplied-static.outputs.matrix_json }}
+        run: |
+          set -euo pipefail
+          if [ "$ARTEFACT_NAME" != 'supplied-name' ]; then
+            echo "Expected artefact name supplied-name, got: $ARTEFACT_NAME ❌"
+            exit 1
+          fi
+          if [ -n "$MATRIX_JSON" ]; then
+            echo "Expected an empty matrix_json, got: $MATRIX_JSON ❌"
+            echo 'The action ran build-metadata-action itself'
+            exit 1
+          fi
+          bash "$RUNNER_TEMP/expect-wheel.sh" 1.0.0
+
+      # Static, with a supplied version equal to the tag input: the
+      # action sees nothing to patch
+      - name: "Run action: ${{ github.repository }} [Supplied, version at tag]"
+        uses: $/
+        with:
+          path_prefix: "probe-project"
+          purge_artefact_path: true
+          artefact_upload: false
+          build_formats: wheel
+          python_version: "3.12"
+          tag: "7.7.7"
+          project_version: "7.7.7"
+          python_versioning_type: "static"
+
+      - name: "Validate the version was not patched"
+        shell: bash
+        run: bash "$RUNNER_TEMP/expect-wheel.sh" 1.0.0
+
+      # Dynamic: the action patches nothing, whatever the tag input says
+      - name: "Run action: ${{ github.repository }} [Supplied, dynamic]"
+        uses: $/
+        with:
+          path_prefix: "probe-project"
+          purge_artefact_path: true
+          artefact_upload: false
+          build_formats: wheel
+          python_version: "3.12"
+          tag: "7.7.7"
+          python_versioning_type: "dynamic"
+
+      - name: "Validate dynamic versioning was left alone"
+        shell: bash
+        run: bash "$RUNNER_TEMP/expect-wheel.sh" 1.0.0
+
+      # Dynamic through PBR: the tag input reaches the build as
+      # PBR_VERSION, which the fixture takes its version from
+      - name: "Run action: ${{ github.repository }} [Supplied, PBR]"
+        uses: $/
+        with:
+          path_prefix: "probe-project"
+          purge_artefact_path: true
+          artefact_upload: false
+          build_formats: wheel
+          python_version: "3.12"
+          tag: "7.7.7"
+          python_versioning_type: "dynamic"
+          python_dynamic_provider: "pbr"
+
+      - name: "Validate PBR_VERSION reached the build"
+        shell: bash
+        run: bash "$RUNNER_TEMP/expect-wheel.sh" 7.7.7
+
+      # The four metadata inputs go together, with python_version
+      - name: "Run action: ${{ github.repository }} [Reject no type]"
+        id: no-type
+        continue-on-error: true
+        uses: $/
+        with:
+          path_prefix: "no-type"
+          purge_artefact_path: true
+          python_version: "3.12"
+          project_name: "supplied-name"
+
+      - name: "Run action: ${{ github.repository }} [Reject bad type]"
+        id: bad-type
+        continue-on-error: true
+        uses: $/
+        with:
+          path_prefix: "bad-type"
+          purge_artefact_path: true
+          python_version: "3.12"
+          python_versioning_type: "Static"
+
+      - name: "Run action: ${{ github.repository }} [Reject no Python]"
+        id: no-python
+        continue-on-error: true
+        uses: $/
+        with:
+          path_prefix: "no-python"
+          purge_artefact_path: true
+          python_versioning_type: "static"
+
+      - name: "Validate metadata input rejections"
+        shell: bash
+        env:
+          NO_TYPE_OUTCOME: ${{ steps.no-type.outcome }}
+          BAD_TYPE_OUTCOME: ${{ steps.bad-type.outcome }}
+          NO_PYTHON_OUTCOME: ${{ steps.no-python.outcome }}
+        run: |
+          set -euo pipefail
+          check() {
+            if [ "$2" != 'failure' ]; then
+              echo "Error: expected '$1' to fail, got: $2 ❌"; exit 1
+            fi
+            if [ ! -f "$1/dist/sentinel" ]; then
+              echo "Error: '$1' was not rejected up front ❌"; exit 1
+            fi
+            echo "Rejected the metadata inputs of '$1' up front ✅"
+          }
+          check no-type "$NO_TYPE_OUTCOME"
+          check bad-type "$BAD_TYPE_OUTCOME"
+          check no-python "$NO_PYTHON_OUTCOME"
+
   # scripts/cache-paths.sh derives the cache path and dependency hash
   # from path_prefix; its edge cases (glob characters, equivalent
   # spellings, line breaks, projects outside the workspace) need no

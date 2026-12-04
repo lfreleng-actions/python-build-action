@@ -128,24 +128,28 @@ jobs:
 
 <!-- markdownlint-disable MD013 -->
 
-| Variable Name       | Required | Default        | Description                                                 |
-| ------------------- | -------- | -------------- | ----------------------------------------------------------- |
-| artefact_name       | False    |                | Custom name for uploaded artefacts (default: project name)  |
-| artefact_path       | False    | "dist"         | Output path/directory to use for build artefacts            |
-| artefact_upload     | False    | true           | Uploads artefacts once build completes                      |
-| purge_artefact_path | False    | false          | Deletes any pre-existing content in build/target directory  |
-| tag                 | False    |                | Explicit tag/version to use for project build               |
-| attestations        | False    | false          | Attest build artefacts using GitHub Attestations            |
-| sigstore_sign       | False    | false          | Uses SigStore to sign binary build artefacts                |
-| path_prefix         | False    |                | Path/directory to Python project code                       |
-| tox_build           | False    | false          | Builds using tox, if configuration file exists              |
-| skip_version_patch  | False    | false          | Skip version patching (support dynamic versioning)          |
-| python_version      | False    |                | Override Python version for build (uses metadata if unset)  |
-| build_formats       | False    | both           | Build formats: wheel, sdist, or both                        |
-| auditwheel          | False    | false          | Run auditwheel to repair wheels for manylinux compatibility |
-| manylinux_version   | False    | manylinux_2_34 | Target manylinux version for auditwheel                     |
-| make                | False    | false          | Run make before building                                    |
-| make_args           | False    |                | Arguments/flags sent to make command                        |
+| Variable Name           | Required | Default        | Description                                                 |
+| ----------------------- | -------- | -------------- | ----------------------------------------------------------- |
+| artefact_name           | False    |                | Custom name for uploaded artefacts (default: project name)  |
+| artefact_path           | False    | "dist"         | Output path/directory to use for build artefacts            |
+| artefact_upload         | False    | true           | Uploads artefacts once build completes                      |
+| purge_artefact_path     | False    | false          | Deletes any pre-existing content in build/target directory  |
+| tag                     | False    |                | Explicit tag/version to use for project build               |
+| attestations            | False    | false          | Attest build artefacts using GitHub Attestations            |
+| sigstore_sign           | False    | false          | Uses SigStore to sign binary build artefacts                |
+| path_prefix             | False    |                | Path/directory to Python project code                       |
+| tox_build               | False    | false          | Builds using tox, if configuration file exists              |
+| skip_version_patch      | False    | false          | Skip version patching (support dynamic versioning)          |
+| python_version          | False    |                | Override Python version for build (uses metadata if unset)  |
+| project_name            | False    |                | Project name read by build-metadata-action (see below)      |
+| project_version         | False    |                | Project version read by build-metadata-action (see below)   |
+| python_versioning_type  | False    |                | Versioning type read by build-metadata-action (see below)   |
+| python_dynamic_provider | False    |                | Dynamic provider read by build-metadata-action (see below)  |
+| build_formats           | False    | both           | Build formats: wheel, sdist, or both                        |
+| auditwheel              | False    | false          | Run auditwheel to repair wheels for manylinux compatibility |
+| manylinux_version       | False    | manylinux_2_34 | Target manylinux version for auditwheel                     |
+| make                    | False    | false          | Run make before building                                    |
+| make_args               | False    |                | Arguments/flags sent to make command                        |
 
 <!-- markdownlint-enable MD013 -->
 
@@ -167,6 +171,48 @@ attestations:
 
 - [GitHub Attestations][GitHub Attestations]
 - [SigStore](https://www.sigstore.dev/)
+
+### Supplying Project Metadata
+
+The action reads the project's metadata with
+[build-metadata-action][build-metadata-action], which compiles its tool
+on every call. A workflow that has already run that action for the same
+project can pass the results on, and this action then skips its own
+call:
+
+<!-- markdownlint-disable MD013 -->
+
+```yaml
+      - name: 'Read project metadata'
+        id: metadata
+        uses: lfreleng-actions/build-metadata-action@<commit-sha>  # vX.Y.Z
+        with:
+          project_type: python
+
+      - name: 'Build Python project'
+        uses: lfreleng-actions/python-build-action@<commit-sha>  # vX.Y.Z
+        with:
+          python_version: ${{ steps.metadata.outputs.python_build_version }}
+          project_name: ${{ steps.metadata.outputs.project_name }}
+          project_version: ${{ steps.metadata.outputs.project_version }}
+          python_versioning_type: ${{ steps.metadata.outputs.python_versioning_type }}
+          python_dynamic_provider: ${{ steps.metadata.outputs.python_dynamic_provider }}
+```
+
+<!-- markdownlint-enable MD013 -->
+
+- The four metadata inputs go together. Setting any of them requires
+  `python_versioning_type`, as `static` or `dynamic`, and
+  `python_version`. The action fails at once without them.
+- `project_name`, `project_version` and `python_dynamic_provider` can
+  be empty, as `build-metadata-action` leaves them for some projects.
+  With no `project_name` and no `artefact_name`, the action names the
+  artefact after the project directory.
+- The `matrix_json` output stays empty. Take the matrix from
+  `build-metadata-action`.
+- A build in another job takes the values through job outputs.
+
+Without these inputs the action reads the metadata itself.
 
 ## Required Permissions
 
@@ -271,7 +317,8 @@ This action supports three versioning strategies:
 
 The action performs the following steps to build the project:
 
-- Gather project metadata from the relevant file(s)
+- Gather project metadata from the relevant file(s), unless the caller
+  supplies it
 - Tag/version consistency check (production builds/tag push events)
 - Patch project metadata to match build version (explicit versioning)
 - Setup Python environment using information extracted from project
@@ -323,5 +370,6 @@ While projects of this types may work, consider current support experimental.
 <!-- markdownlint-disable MD013 -->
 
 [GitHub Attestations]: https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations/using-artifact-attestations-to-establish-provenance-for-builds
+[build-metadata-action]: https://github.com/lfreleng-actions/build-metadata-action
 
 <!-- markdownlint-enable MD013 -->
