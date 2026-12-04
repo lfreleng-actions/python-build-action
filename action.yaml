@@ -65,6 +65,36 @@ inputs:
       Override Python version for build (uses metadata detection if not set)
     required: false
     # type: string
+  # Project metadata that the caller has already read with
+  # build-metadata-action. The four inputs go together, and
+  # python_versioning_type hands them over: the action then takes the
+  # metadata from them, needs python_version, and does not run
+  # build-metadata-action.
+  project_name:
+    description: >-
+      Project name from build-metadata-action (needs
+      python_versioning_type)
+    required: false
+    # type: string
+  project_version:
+    description: >-
+      Project version from build-metadata-action (needs
+      python_versioning_type)
+    required: false
+    # type: string
+  python_versioning_type:
+    description: >-
+      Versioning type from build-metadata-action, static or dynamic.
+      When set, the action uses the metadata inputs and does not run
+      build-metadata-action
+    required: false
+    # type: string
+  python_dynamic_provider:
+    description: >-
+      Dynamic version provider from build-metadata-action (needs
+      python_versioning_type)
+    required: false
+    # type: string
   build_formats:
     description: 'Build formats: wheel, sdist, or both (default: both)'
     required: false
@@ -97,7 +127,9 @@ outputs:
     description: 'Python version used to perform build (create artefacts)'
     value: "${{ steps.python_version.outputs.python_version }}"
   matrix_json:
-    description: 'Project supported Python versions as JSON'
+    description: >-
+      Project supported Python versions as JSON (empty when the caller
+      supplies the project metadata)
     value: ${{ steps.metadata.outputs.python_matrix_json }}
   artefact_name:
     description: 'Project name used for build artefacts'
@@ -140,6 +172,29 @@ runs:
           esac
         fi
 
+        # A caller that has already read the project's metadata with
+        # build-metadata-action can supply it; the action then runs no
+        # copy of its own. The four metadata inputs go together, and
+        # python_versioning_type is the one that is never empty
+        supplied="${INPUTS_PROJECT_NAME}${INPUTS_PROJECT_VERSION}"
+        supplied="${supplied}${INPUTS_PYTHON_VERSIONING_TYPE}"
+        supplied="${supplied}${INPUTS_PYTHON_DYNAMIC_PROVIDER}"
+        if [ -n "$supplied" ]; then
+          case "${INPUTS_PYTHON_VERSIONING_TYPE}" in
+            static | dynamic) ;;
+            *)
+              echo "Error: python_versioning_type must be 'static' or" \
+                "'dynamic' when a project metadata input is set ❌"
+              exit 1 ;;
+          esac
+          if [ -z "${INPUTS_PYTHON_VERSION}" ]; then
+            echo 'Error: python_version is required when the caller' \
+              'supplies the project metadata ❌'
+            exit 1
+          fi
+          echo 'Project metadata supplied by the caller 💬'
+        fi
+
         # Output build heading
         echo '# 🐍 Python Build' >> "$GITHUB_STEP_SUMMARY"
 
@@ -160,9 +215,20 @@ runs:
         INPUTS_ARTEFACT_PATH: ${{ inputs.artefact_path }}
         INPUTS_PURGE_ARTEFACT_PATH: ${{ inputs.purge_artefact_path }}
         INPUTS_MAKE: ${{ inputs.make }}
+        INPUTS_PYTHON_VERSION: ${{ inputs.python_version }}
+        INPUTS_PROJECT_NAME: ${{ inputs.project_name }}
+        INPUTS_PROJECT_VERSION: ${{ inputs.project_version }}
+        INPUTS_PYTHON_VERSIONING_TYPE: ${{ inputs.python_versioning_type }}
+        INPUTS_PYTHON_DYNAMIC_PROVIDER: ${{ inputs.python_dynamic_provider }}
 
+    # The steps below take the project's name, version, versioning type
+    # and dynamic provider from the inputs first and from this step
+    # second. Only one of the two is ever set: this step is skipped
+    # when the caller supplies the metadata, and the check above
+    # rejects metadata inputs that come without python_versioning_type.
     - name: 'Gather Python project metadata'
       id: metadata
+      if: inputs.python_versioning_type == ''
       # yamllint disable-line rule:line-length
       uses: lfreleng-actions/build-metadata-action@826dc7096ecf46b66b0a01d5c1546368ba928bb1  # v0.13.5
       with:
@@ -178,7 +244,7 @@ runs:
     # Catch this condition early in build process
     - name: 'Check project version matches pushed tags'
       # yamllint disable rule:line-length
-      if: github.ref_type == 'tag' && steps.metadata.outputs.python_versioning_type != 'dynamic'
+      if: github.ref_type == 'tag' && (inputs.python_versioning_type || steps.metadata.outputs.python_versioning_type) != 'dynamic'
       uses: lfreleng-actions/python-project-tag-push-verify-action@cfc7ddfeab5815c8446e28d7cdb9c976612a2f32  # v0.2.4
       # yamllint enable rule:line-length
       with:
@@ -196,8 +262,8 @@ runs:
       # resolve a version.
       if: >-
         github.ref_type != 'tag'
-        && steps.metadata.outputs.python_versioning_type == 'dynamic'
-        && steps.metadata.outputs.python_dynamic_provider != 'pbr'
+        && (inputs.python_versioning_type || steps.metadata.outputs.python_versioning_type) == 'dynamic'
+        && (inputs.python_dynamic_provider || steps.metadata.outputs.python_dynamic_provider) != 'pbr'
       shell: bash
       run: |
         # Fetch tags to support dynamic versioning
@@ -256,8 +322,8 @@ runs:
       if: >-
         inputs.skip_version_patch != 'true' &&
         inputs.tag != '' &&
-        steps.metadata.outputs.project_version != inputs.tag &&
-        steps.metadata.outputs.python_versioning_type != 'dynamic'
+        (inputs.project_version || steps.metadata.outputs.project_version) != inputs.tag &&
+        (inputs.python_versioning_type || steps.metadata.outputs.python_versioning_type) != 'dynamic'
       # yamllint disable-line rule:line-length
       uses: lfreleng-actions/python-project-version-patch-action@a15f21d38613311fa76ddd6810099fea965c690e  # v0.1.15
       with:
@@ -459,7 +525,8 @@ runs:
       # PBR derive the version itself.
       id: pbr_version
       if: >-
-        steps.metadata.outputs.python_dynamic_provider == 'pbr'
+        (inputs.python_dynamic_provider
+        || steps.metadata.outputs.python_dynamic_provider) == 'pbr'
         && github.ref_type != 'tag'
       shell: bash
       env:
@@ -763,7 +830,7 @@ runs:
         INPUTS_PATH_PREFIX: ${{ inputs.path_prefix }}
         INPUTS_ARTEFACT_PATH: ${{ inputs.artefact_path }}
         INPUTS_ARTEFACT_NAME: ${{ inputs.artefact_name }}
-        STEPS_METADATA_OUTPUTS_PROJECT_NAME: ${{ steps.metadata.outputs.project_name }}
+        STEPS_METADATA_OUTPUTS_PROJECT_NAME: ${{ inputs.project_name || steps.metadata.outputs.project_name }}
 
     # Note: caution with sequencing of steps
     # Twine validation after attestations/signing causes failures
