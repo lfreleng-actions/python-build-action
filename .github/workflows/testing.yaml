@@ -524,6 +524,32 @@ jobs:
         shell: bash
         run: bash tests/test_cache_paths.sh
 
+  # On a tag push the action holds a statically versioned project to
+  # the tag, through scripts/tag-version-check.sh. No pull request
+  # builds on a tag, so test the script directly, and read action.yaml
+  # for the step that runs it
+  test-tag-version-check:
+    name: "Test tag and version comparison"
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 5
+    steps:
+      # Harden the runner used by this workflow
+      # yamllint disable-line rule:line-length
+      - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c  # v2.23.0
+        with:
+          egress-policy: 'audit'
+
+      # yamllint disable-line rule:line-length
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: "Run scripts/tag-version-check.sh tests"
+        shell: bash
+        run: bash tests/test_tag_version_check.sh
+
   test-python-projects:
     name: "${{ matrix.project }}"
     runs-on: ubuntu-latest

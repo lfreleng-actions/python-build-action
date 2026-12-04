@@ -188,6 +188,7 @@ call:
         uses: lfreleng-actions/build-metadata-action@<commit-sha>  # vX.Y.Z
         with:
           project_type: python
+          use_version_extract: false
 
       - name: 'Build Python project'
         uses: lfreleng-actions/python-build-action@<commit-sha>  # vX.Y.Z
@@ -208,6 +209,10 @@ call:
   be empty, as `build-metadata-action` leaves them for some projects.
   With no `project_name` and no `artefact_name`, the action names the
   artefact after the project directory.
+- Read the metadata with `use_version_extract: false`, as the action's
+  own call does. `project_version` is then the version the project
+  declares, or empty. With the default, a project that declares none
+  reports its latest tag, and the tag check passes on any tag.
 - The `matrix_json` output stays empty. Take the matrix from
   `build-metadata-action`.
 - A build in another job takes the values through job outputs.
@@ -312,6 +317,14 @@ This action supports three versioning strategies:
   version AND the action does not detect dynamic versioning.
 - Patching skips when: `skip_version_patch: true` OR versioning uses
   dynamic mode OR the tag matches the project version.
+
+**Tag Check:**
+
+- On a tag push, a statically versioned project must declare the version
+  the tag names: `v1.0.0` and `1.0.0` both match a declared `1.0.0`. The
+  build stops on any other tag, and when the project declares no
+  version.
+- The check does not run when the action detects dynamic versioning.
 
 ## Build Process/Steps
 

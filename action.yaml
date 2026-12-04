@@ -238,17 +238,24 @@ runs:
         project_type: python
         output_format: summary
         include_environment: true
-        use_version_extract: true
+        # The version the project's files declare, or none. With version
+        # detection on, a project that declares none reports its latest
+        # tag, and the check below would hold a pushed tag to itself
+        use_version_extract: false
         verbose: true
 
-    # Catch this condition early in build process
+    # Catch this condition early in build process: a statically
+    # versioned project must declare the version the pushed tag names.
+    # scripts/tag-version-check.sh says what matches.
     - name: 'Check project version matches pushed tags'
-      # yamllint disable rule:line-length
+      # yamllint disable-line rule:line-length
       if: github.ref_type == 'tag' && (inputs.python_versioning_type || steps.metadata.outputs.python_versioning_type) != 'dynamic'
-      uses: lfreleng-actions/python-project-tag-push-verify-action@cfc7ddfeab5815c8446e28d7cdb9c976612a2f32  # v0.2.4
-      # yamllint enable rule:line-length
-      with:
-        path_prefix: "${{ inputs.path_prefix }}"
+      shell: bash
+      env:
+        PUSHED_TAG: ${{ github.ref_name }}
+        # yamllint disable-line rule:line-length
+        PROJECT_VERSION: ${{ inputs.project_version || steps.metadata.outputs.project_version }}
+      run: bash "$GITHUB_ACTION_PATH/scripts/tag-version-check.sh"
 
     - name: 'Fetch tags to support dynamic versioning'
       # yamllint disable rule:line-length
